@@ -6,6 +6,7 @@ import {
   todayJst, addDays, jaDateShort, timeRangeLabel, yen,
   KIND_LABELS, KIND_SHORT, STATUS_LABELS, SOURCE_LABELS,
   nameWithHonorific,
+  amountMismatch,
 } from '@lib/domain';
 
 export const prerender = false;
@@ -92,7 +93,15 @@ const people = rows.filter((r) => !['cancelled', 'no_show'].includes(r.status))
               {r.forced && <span class="badge ng">強制</span>}
             </td>
             <td class="tiny">{SOURCE_LABELS[r.source] ?? r.source}</td>
-            <td class="tiny">{r.amount != null ? yen(r.amount) : '—'}{r.is_paid ? ' ✓' : ''}</td>
+            <td class="tiny">
+              {r.amount != null ? yen(r.amount) : '—'}{r.is_paid ? ' ✓' : ''}
+              {/* 人数と合っていない金額をここでも拾えるようにする (0037) */}
+              {amountMismatch(r) != null && (
+                <div class="ng-text" title="人数・台数と金額が合っていません">
+                  ⚠ 自動計算なら {yen(amountMismatch(r))}
+                </div>
+              )}
+            </td>
             <td class="tiny">{r.staff_memo ?? ''}</td>
             <td><a class="btn sm" href={`/admin/day/${r.date}`}>開く</a></td>
           </tr>
@@ -104,6 +113,7 @@ const people = rows.filter((r) => !['cancelled', 'no_show'].includes(r.status))
 </Base>
 
 <style>
+  .ng-text{color:var(--red-deep);font-weight:700}
   .filters{display:grid;grid-template-columns:repeat(6,1fr);gap:.6rem;align-items:end}
   .filters .field{margin:0}
   tr.dim{opacity:.5}

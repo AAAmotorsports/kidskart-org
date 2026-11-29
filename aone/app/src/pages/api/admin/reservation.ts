@@ -245,16 +245,23 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return json({ ok: true, ...data });
   }
 
+  // メモ・タグ・金額・会計済・手入力の切り替え。
+  // ★ 表を直接書き換えず RPC を通す。こうしないと「いつ誰が会計済にしたか」が
+  //   どこにも残らない (2026-11、実際に追えなかった。0037)
   if (action === 'memo') {
-    const patch: Record<string, unknown> = {};
-    if (body?.staff_memo !== undefined) patch.staff_memo = str(body.staff_memo) ?? null;
-    if (Array.isArray(body?.tags)) patch.tags = body.tags.filter((t: unknown) => typeof t === 'string');
-    if (body?.amount !== undefined) patch.amount = body.amount === '' ? null : Number(body.amount);
-    if (typeof body?.is_paid === 'boolean') patch.is_paid = body.is_paid;
+    const payload: Record<string, unknown> = { id: str(body?.id), actor };
+    if (body?.staff_memo !== undefined) payload.staff_memo = str(body.staff_memo) ?? '';
+    if (Array.isArray(body?.tags)) {
+      payload.tags = body.tags.filter((t: unknown) => typeof t === 'string');
+    }
+    if (body?.amount !== undefined) payload.amount = body.amount === '' ? '' : String(Number(body.amount));
+    if (typeof body?.is_paid === 'boolean') payload.is_paid = body.is_paid;
+    // 「自動計算に戻す」… 手入力の印を外すと、トリガーが金額を計算し直す
+    if (typeof body?.amount_manual === 'boolean') payload.amount_manual = body.amount_manual;
 
-    const { error } = await supabase.from('aone_reservations').update(patch).eq('id', str(body?.id));
-    if (error) return mapRpcError(error);
-    return json({ ok: true });
+    const { data, response } = await callRpc(supabase, 'aone_set_admin_flags', payload);
+    if (response) return response;
+    return json({ ok: true, ...data });
   }
 
   if (action === 'contacted') {

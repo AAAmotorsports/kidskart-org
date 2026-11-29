@@ -10,7 +10,7 @@ import {
   BUSINESS_LABELS, BUSINESS_EMOJI, BUSINESS_ORDER, SURFACE_LABELS, SURFACE_EMOJI, SURFACE_ORDER,
   BLOCK_KIND_LABELS, BLOCK_SCOPE_LABELS, STATUS_MARK, blockLabel,
   CONTACT_METHOD_LABELS, CHARTER_TYPE_LABELS, jaDateTime,
-  nameWithHonorific, ENTRY_TYPE_LABELS, ENTRY_TYPE_ORDER, RACE_CLASSES,
+  nameWithHonorific, amountMismatch, yen, ENTRY_TYPE_LABELS, ENTRY_TYPE_ORDER, RACE_CLASSES,
 } from '@lib/domain';
 
 export const prerender = false;
@@ -184,6 +184,13 @@ const surface = state?.surface.status ?? '';
                 <span class="badge">{SOURCE_LABELS[r.source] ?? r.source}</span>
                 {r.charter_type && <span class="badge">{CHARTER_TYPE_LABELS[r.charter_type] ?? r.charter_type}</span>}
                 {r.amount_manual && <span class="badge">金額を手入力</span>}
+                {/* 人数・台数を変えても金額が据え置かれていると、ここで気づける
+                    (2026-11、7 名の予約に 8 名分が入ったまま当日になった) */}
+                {amountMismatch(r) != null && (
+                  <span class="badge ng" title="人数・台数と金額が合っていません">
+                    ⚠ 金額 自動計算なら {yen(amountMismatch(r))}
+                  </span>
+                )}
                 {r.forced && <span class="badge ng">強制</span>}
                 {r.is_paid && <span class="badge ok">会計済</span>}
                 {['contact_wait', 'checking'].includes(r.status) && (
@@ -280,8 +287,15 @@ const surface = state?.surface.status ?? '';
                   </label>
                 </div>
                 <div class="tiny muted" style="margin:-.2rem 0 .4rem">
+                  {r.amount_auto != null && <>自動計算なら <strong>{yen(r.amount_auto)}</strong>。</>}
                   料金を自動計算と違う額にすると「金額を手入力」の印が付き、
                   人数や台数を変えても上書きされなくなります。
+                  {r.amount_manual && (
+                    <> いまこの予約は<strong>手入力</strong>です →
+                      <button type="button" class="btn sm act-auto" data-id={r.id}
+                              style="margin-left:.3rem">自動計算に戻す</button>
+                    </>
+                  )}
                 </div>
 
                 {/* 電話で受けたあとに「メールアドレスも教えてもらった」が起きる。
@@ -734,6 +748,17 @@ const surface = state?.surface.status ?? '';
       b.disabled = false;
       b.textContent = label;
     }
+  }));
+
+  // 手入力の印を外す。金額は DB 側のトリガーが人数から計算し直す (0037)
+  document.querySelectorAll('.act-auto').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('料金を自動計算に戻します。手で入れた金額は失われます。よろしいですか？')) return;
+    try {
+      await post('/api/admin/reservation', {
+        action: 'memo', id: b.dataset.id, amount_manual: false,
+      });
+      location.reload();
+    } catch (e) { alert(e.message); }
   }));
 
   document.querySelectorAll('.act-paid').forEach((b) => b.addEventListener('click', async () => {

@@ -239,6 +239,8 @@ export interface Reservation {
   amount: number | null;
   /** 金額を手で入力したか。true の間は人数・台数を変えても自動計算で上書きしない */
   amount_manual: boolean;
+  /** 自動計算ならいくらか。amount と違っていたら据え置かれている (0037) */
+  amount_auto: number | null;
   is_paid: boolean;
   forced: boolean;
   forced_reason: string | null;
@@ -256,7 +258,7 @@ export interface Reservation {
 export const RESERVATION_COLUMNS =
   'id,reservation_number,kind,status,date,session,start_time,end_time,category_code,' +
   'night_kind,charter_type,party_size,vehicle_count,customer_id,contact_name,contact_kana,contact_phone,contact_email,' +
-  'preferred_contact,source,request_note,staff_memo,tags,amount,is_paid,forced,forced_reason,' +
+  'preferred_contact,source,request_note,staff_memo,tags,amount,amount_auto,is_paid,forced,forced_reason,' +
   'access_token,cancelled_at,cancel_reason,contacted_at,contacted_by,contact_method,contact_result,' +
   'amount_manual,created_at';
 

@@ -50,6 +50,8 @@ declare
   ok boolean;
   msg text;
   id1 uuid;
+  i1 integer;
+  i2 integer;
 begin
   select weekday, sunday, weekday2 into d_weekday, d_sunday, d_wd2 from t_dates;
 
@@ -1418,6 +1420,73 @@ begin
     -- 飛び込みで走れる扱い (カートと同じ)
     assert (t_cat(st, 'am', 'grkart')->>'walk_in_ok')::boolean,
       '32-9 GR カートが飛び込み可になっていない';
+  end;
+
+  -- =========================================================================
+  raise notice '--- 33. 金額の据え置きに気づけるようにする (2026-11)';
+  -- =========================================================================
+  declare
+    d_am date := aone_today() + 160;
+    v_res jsonb;
+    v_id  uuid;
+    v_ev0 integer;
+  begin
+    -- 33-1 ふつうの予約は amount_auto と amount が一致する
+    r := t_book(jsonb_build_object('kind','rp','date',d_am,'start_time','10:00',
+                                   'party_size',4,'who','自動計算'));
+    select id, amount, amount_auto, amount_manual into v_id, i1, i2, ok
+    from aone_reservations where reservation_number = (r->>'reservation_number');
+    assert i1 = i2, '33-1 自動計算の行で amount と amount_auto が違う: ' || i1 || ' / ' || i2;
+    assert not ok, '33-1 手入力になっている';
+
+    -- 33-2 登録時に金額を入れると手入力になり、amount_auto は本来の額を持つ
+    r := t_book(jsonb_build_object('kind','rp','date',d_am,'start_time','11:00',
+                                   'party_size',5,'amount',52800,'who','やっくん会'));
+    select id, amount, amount_auto, amount_manual into v_id, i1, i2, ok
+    from aone_reservations where reservation_number = (r->>'reservation_number');
+    assert i1 = 52800, '33-2 入れた金額が入っていない: ' || i1;
+    assert ok, '33-2 手入力の印が付いていない';
+    assert i2 = 5 * 6600, '33-2 amount_auto が本来の額でない: ' || i2;
+
+    -- 33-3 人数を変えても金額は据え置き。ただし amount_auto は追従する
+    --      (これが無いと画面がズレに気づけない — 2026-11 の事故)
+    perform aone_update_reservation(jsonb_build_object(
+      'id', v_id::text, 'party_size', 7, 'actor', 'admin'));
+    select amount, amount_auto into i1, i2 from aone_reservations where id = v_id;
+    assert i1 = 52800, '33-3 据え置きのはずの金額が変わった: ' || i1;
+    assert i2 = 7 * 6600, '33-3 amount_auto が人数に追従していない: ' || i2;
+
+    -- 33-4 「自動計算に戻す」= 手入力を外すと、その場で正しい額になる
+    select count(*) into v_ev0 from aone_reservation_events where reservation_id = v_id;
+    v_res := aone_set_admin_flags(jsonb_build_object(
+      'id', v_id::text, 'amount_manual', false, 'actor', 'admin'));
+    select amount, amount_auto, amount_manual into i1, i2, ok
+    from aone_reservations where id = v_id;
+    assert i1 = 7 * 6600, '33-4 自動計算に戻らない: ' || i1;
+    assert i1 = i2, '33-4 amount と amount_auto が揃っていない';
+    assert not ok, '33-4 手入力の印が残っている';
+
+    -- 33-5 切り替えは履歴に残る (2026-11 は「いつ誰が」を追えなかった)
+    assert (select count(*) from aone_reservation_events
+             where reservation_id = v_id and event = 'flags') = 1,
+      '33-5 履歴が残っていない';
+    assert (select detail->'changed' ? 'amount_manual' from aone_reservation_events
+             where reservation_id = v_id and event = 'flags'),
+      '33-5 何が変わったかが残っていない';
+
+    -- 33-6 会計済も履歴に残る / 何も変わらないときは残さない
+    perform aone_set_admin_flags(jsonb_build_object('id', v_id::text, 'is_paid', true, 'actor','higuchi'));
+    perform aone_set_admin_flags(jsonb_build_object('id', v_id::text, 'is_paid', true, 'actor','higuchi'));
+    assert (select count(*) from aone_reservation_events
+             where reservation_id = v_id and event = 'flags') = 2,
+      '33-6 変化が無いのに履歴が増えた';
+
+    -- 33-7 会計済でも amount_auto は追従する (据え置きに気づけるように)
+    perform aone_update_reservation(jsonb_build_object(
+      'id', v_id::text, 'party_size', 3, 'actor', 'admin'));
+    select amount, amount_auto into i1, i2 from aone_reservations where id = v_id;
+    assert i1 = 7 * 6600, '33-7 会計済の金額が動いた: ' || i1;
+    assert i2 = 3 * 6600, '33-7 amount_auto が追従していない: ' || i2;
   end;
 
   raise notice 'ALL TESTS PASSED';

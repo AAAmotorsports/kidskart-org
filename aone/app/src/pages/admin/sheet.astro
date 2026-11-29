@@ -5,6 +5,7 @@ import { reservationsOfDay, dayState, categories } from '@lib/queries';
 import {
   jaDate, todayJst, addDays, hhmm, nameWithHonorific,
   KIND_SHORT, STATUS_LABELS, SOURCE_LABELS, BUSINESS_LABELS, SURFACE_LABELS,
+  amountMismatch,
 } from '@lib/domain';
 
 export const prerender = false;
@@ -128,6 +129,10 @@ function detail(r: any): string {
                 {r.amount != null && (
                   <div class="muted">¥{r.amount.toLocaleString('ja-JP')}{r.is_paid ? ' 会計済' : ''}</div>
                 )}
+                {/* 受付で金額を言う前に気づけるようにする (0037) */}
+                {amountMismatch(r) != null && (
+                  <div class="warn">⚠ 人数と不一致 (自動計算 ¥{amountMismatch(r)!.toLocaleString('ja-JP')})</div>
+                )}
               </td>
               <td class="no-print check"></td>
             </tr>
@@ -162,6 +167,7 @@ function detail(r: any): string {
 </style>
 
 <style>
+  .warn{color:#a81a2d;font-weight:700}
   .sheet-head{display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;
     border-bottom:2px solid var(--ink);padding-bottom:.4rem;margin-bottom:.6rem}
   .sheet-date{margin:0;font-size:1.3rem}
