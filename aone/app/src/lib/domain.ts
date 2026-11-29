@@ -577,3 +577,24 @@ export function foldCategories<
       return { ...head, running: Boolean(head.running) || members.some((m) => m.running) };
     });
 }
+
+/**
+ * 金額が人数・台数と合っていないか (2026-11 の事故)。
+ *
+ * 「手入力」「会計済」の予約は、人数を変えても金額が据え置かれる。これは
+ * 値引きや精算済みの額を守るための意図した動きだが、**据え置かれていることが
+ * どこにも出ない**ため、7 名の予約に 8 名分の金額が入ったまま当日を迎えた。
+ *
+ * 合っていないときだけ「本来の額」を返す。画面はこれが返ったら ⚠ を出す。
+ *
+ * ★ 金額の計算そのものは SQL 側 (`aone_auto_amount`) が唯一の正。ここで
+ *   単価を掛け算し直さないこと — 表示と実際がズレる、いちばんタチの悪いバグになる。
+ *   `amount_auto` は DB がトリガーで入れてくれる (0037)。
+ */
+export function amountMismatch(r: {
+  amount?: number | null;
+  amount_auto?: number | null;
+}): number | null {
+  if (r.amount == null || r.amount_auto == null) return null;
+  return r.amount === r.amount_auto ? null : r.amount_auto;
+}
