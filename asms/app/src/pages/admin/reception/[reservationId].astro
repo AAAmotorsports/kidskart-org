@@ -443,6 +443,23 @@ const isPhoneHold = !!(res as any).is_phone_hold;
       </section>
     )}
 
+    {/* この方で追加予約: 体験直後に続けてリピート練習を取る等、同じ保護者で
+        別スロットの予約を作りたい時用。保護者情報 / 参加者情報 / 緊急連絡先
+        を自動プリフィル (同意・署名は「前回同意の流用」扱いで新規行を生成)。 */}
+    {!resCancelled && !isPhoneHold && (
+      <section class="actions add-another">
+        <a class="btn-add-another" href={`/admin/walk-in?from_reservation=${res.id}`}>
+          ➕ {tr('この方で追加予約 (別スロット)', 'Add another booking for this guardian')}
+        </a>
+        <p class="add-note">
+          {tr(
+            '体験直後に「続けてリピート練習」等、同じ方で別スロットの予約を作る時に。保護者・参加者情報は自動で引き継がれます。',
+            'For when a guardian wants to add another slot (e.g. repeat practice right after the trial). Guardian/participant info is auto-prefilled.',
+          )}
+        </p>
+      </section>
+    )}
+
     <div id="toast" class="toast" hidden></div>
   </main>
 </Base>
@@ -801,6 +818,21 @@ const isPhoneHold = !!(res as any).is_phone_hold;
     box-shadow: 0 4px 12px rgba(229,99,26,.3);
   }
   .btn-ipad-input:hover { filter: brightness(1.05); }
+
+  section.actions.add-another {
+    background: var(--bg-2); border: 1px dashed var(--line);
+    border-radius: 12px; padding: 1rem 1.2rem; margin-top: 1.2rem;
+    display: flex; flex-direction: column; align-items: center; gap: .5rem;
+  }
+  .btn-add-another {
+    display: inline-block;
+    background: linear-gradient(135deg, #8a63d2, #6b4ab0);
+    color: #fff; font-size: 1.05rem; font-weight: 700;
+    padding: .8rem 1.3rem; border-radius: 12px; text-decoration: none;
+    box-shadow: 0 2px 6px rgba(107,74,176,.25);
+  }
+  .btn-add-another:hover { filter: brightness(1.05); }
+  .add-note { font-size: .78rem; color: var(--ink-3); line-height: 1.6; margin: 0; text-align: center; }
   .hold-lock-note {
     background: linear-gradient(135deg, rgba(255,201,67,.18), rgba(255,138,61,.1));
     border: 1px solid rgba(232,168,51,.5); color: #7a4e00;

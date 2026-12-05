@@ -129,6 +129,27 @@ const prefillJson = JSON.stringify(prefillData);
       <p class="sub">電話予約・店頭予約・Reserva 移行など、管理者が代わりに予約を作成します</p>
     </header>
 
+    {/* 既存保護者検索: 電話口で「リピート予約お願い」の時にワンクリックで
+        過去予約の保護者情報 + 参加者を引き継いで新予約を作れるよう誘導。
+        ヒットすれば /admin/walk-in?from_reservation=<id> に飛ばす (そちらで
+        スロット選択 → 自動プリフィル済みフォームが開く)。 */}
+    <section class="guardian-search">
+      <details>
+        <summary>🔍 既存の保護者 (電話/氏名/フリガナ) で検索して予約を作る</summary>
+        <div class="gs-body">
+          <div class="field">
+            <input type="text" id="gsInput" placeholder="電話番号 (090...) or 氏名 or フリガナ (2 文字以上)"
+              autocomplete="off" inputmode="search" maxlength="40" />
+          </div>
+          <div id="gsResults" class="gs-results"></div>
+          <p class="gs-hint">
+            ヒットすれば「➕ この方で追加予約」をタップ → スロット選択 → フォームが保護者 + 参加者情報入り
+            で開きます。見つからなければ下の新規フォームを使ってください。
+          </p>
+        </div>
+      </details>
+    </section>
+
     {slots.length === 0 && (
       <div class="err">
         受付可能なスロット (今日以降・open・残席あり) がありません。<br/>
@@ -551,4 +572,96 @@ const prefillJson = JSON.stringify(prefillData);
     color: #fff; box-shadow: 0 4px 12px rgba(229,99,26,.3);
   }
   .btn:disabled { background: var(--bg-3); color: var(--ink-3); box-shadow: none; cursor: wait; }
+
+  .guardian-search {
+    background: linear-gradient(135deg, rgba(138,99,210,.08), rgba(107,74,176,.04));
+    border: 1px solid rgba(107,74,176,.2); border-radius: 12px;
+    padding: .6rem 1rem; margin-bottom: 1.2rem;
+  }
+  .guardian-search summary {
+    cursor: pointer; font-weight: 700; font-size: .95rem; color: #4b2c7f;
+    padding: .3rem 0; list-style: none;
+  }
+  .guardian-search summary::-webkit-details-marker { display: none; }
+  .guardian-search[open] summary { margin-bottom: .6rem; }
+  .gs-body { padding: .3rem 0; }
+  .gs-body .field { margin-bottom: .5rem; }
+  .gs-body input[type="text"] {
+    width: 100%; box-sizing: border-box;
+    padding: .7rem .9rem; font-size: 1rem;
+    border: 1.5px solid var(--line); border-radius: 10px;
+    background: #fff;
+  }
+  .gs-body input[type="text"]:focus { outline: none; border-color: #6b4ab0; }
+  .gs-results { display: flex; flex-direction: column; gap: .4rem; }
+  .gs-result {
+    display: flex; align-items: center; gap: .6rem;
+    background: #fff; border: 1px solid var(--line); border-radius: 10px;
+    padding: .6rem .8rem;
+  }
+  .gs-result .gs-info { flex: 1; min-width: 0; font-size: .88rem; }
+  .gs-result .gs-name { font-weight: 700; color: var(--ink); }
+  .gs-result .gs-sub { color: var(--ink-3); font-size: .78rem; margin-top: .1rem; font-family: var(--mono); }
+  .gs-result .gs-pick {
+    display: inline-block; padding: .4rem .8rem;
+    background: linear-gradient(135deg, #8a63d2, #6b4ab0); color: #fff;
+    border-radius: 8px; text-decoration: none; font-weight: 700; font-size: .82rem;
+  }
+  .gs-result .gs-pick:hover { filter: brightness(1.05); }
+  .gs-empty { color: var(--ink-3); font-size: .82rem; padding: .3rem 0; }
+  .gs-hint { margin: .5rem 0 0; color: var(--ink-3); font-size: .76rem; line-height: 1.6; }
 </style>
+
+<script>
+  // Guardian search — 入力をデバウンスして /api/admin/guardian-search を叩く
+  const gsInput = document.getElementById('gsInput') as HTMLInputElement | null;
+  const gsResults = document.getElementById('gsResults') as HTMLElement | null;
+  if (gsInput && gsResults) {
+    let timer: any = null;
+    const render = (items: any[]) => {
+      if (items.length === 0) {
+        gsResults.innerHTML = '<div class="gs-empty">該当なし</div>';
+        return;
+      }
+      gsResults.innerHTML = items.map((r) => {
+        const last = r.last_reservation;
+        const lastLabel = last
+          ? `${last.slot_date || '—'} ${last.course_name || ''} (${last.reservation_number || ''})`
+          : '過去予約なし';
+        const link = last
+          ? `/admin/walk-in?from_reservation=${last.id}`
+          : '';
+        const action = link
+          ? `<a class="gs-pick" href="${link}">➕ この方で追加予約</a>`
+          : `<span class="gs-pick" style="opacity:.4;pointer-events:none">追加予約不可</span>`;
+        return `
+          <div class="gs-result">
+            <div class="gs-info">
+              <div class="gs-name">${escapeHtml(r.name)} <span style="color:#7d8fa0;font-weight:500">(${escapeHtml(r.kana || '')})</span></div>
+              <div class="gs-sub">📞 ${escapeHtml(r.phone || '')} ・ 直近: ${escapeHtml(lastLabel)}</div>
+            </div>
+            ${action}
+          </div>`;
+      }).join('');
+    };
+    const escapeHtml = (s: string) =>
+      (s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+    const doSearch = async () => {
+      const q = gsInput.value.trim();
+      if (q.length < 2) { gsResults.innerHTML = ''; return; }
+      gsResults.innerHTML = '<div class="gs-empty">検索中…</div>';
+      try {
+        const r = await fetch(`/api/admin/guardian-search?q=${encodeURIComponent(q)}`);
+        const body = await r.json();
+        if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+        render(body.results || []);
+      } catch (e: any) {
+        gsResults.innerHTML = `<div class="gs-empty">エラー: ${escapeHtml(e.message || String(e))}</div>`;
+      }
+    };
+    gsInput.addEventListener('input', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(doSearch, 300);
+    });
+  }
+</script>

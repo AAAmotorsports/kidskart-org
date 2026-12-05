@@ -32,6 +32,33 @@ const url = new URL(Astro.request.url);
 const dateParam = url.searchParams.get('date') || '';
 const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : todayStr;
 
+// 「この方で追加予約」からの遷移: 既存予約の保護者情報を次の画面にも引き継ぐため、
+// スロット選択ボタン全部に ?from_reservation=<id> を付けて渡す。
+const fromReservation = url.searchParams.get('from_reservation') || '';
+const fromReservationId = /^[0-9a-f-]{36}$/i.test(fromReservation) ? fromReservation : '';
+
+// 遷移元の予約情報を表示用に取得 (保護者名を banner に出す)
+let sourceInfo: { guardianName: string; reservationNumber: string } | null = null;
+if (fromReservationId) {
+  const { data: srcRes } = await supabase
+    .from('reservations')
+    .select('reservation_number, guardians(name)')
+    .eq('id', fromReservationId)
+    .maybeSingle();
+  if (srcRes) {
+    sourceInfo = {
+      guardianName: (srcRes as any).guardians?.name ?? '',
+      reservationNumber: (srcRes as any).reservation_number ?? '',
+    };
+  }
+}
+
+function slotQuery(slotId: string): string {
+  const q: string[] = [];
+  if (fromReservationId) q.push(`from_reservation=${fromReservationId}`);
+  return q.length > 0 ? `?${q.join('&')}` : '';
+}
+
 const { data: slots, error } = await supabase
   .from('slots')
   .select(`
@@ -88,10 +115,30 @@ const dateLabel = isEn
 
     <h1>{tr('🏃 当日受付', '🏃 Walk-in Check-in')}</h1>
 
+    {sourceInfo && (
+      <section class="from-ref-banner">
+        <div class="frb-title">
+          ➕ {tr('この方で追加予約', 'Adding another booking for:')}
+        </div>
+        <div class="frb-detail">
+          {tr('保護者', 'Guardian')}: <strong>{sourceInfo.guardianName}</strong>
+          {sourceInfo.reservationNumber && (
+            <span class="frb-ref"> / {tr('元予約', 'Source')}: {sourceInfo.reservationNumber}</span>
+          )}
+        </div>
+        <div class="frb-note">
+          {tr(
+            'スロットを選ぶと、保護者・参加者情報が自動で入った状態でフォームが開きます。',
+            'Pick a slot; the form opens with guardian/participant info pre-filled.',
+          )}
+        </div>
+      </section>
+    )}
+
     <section class="date-nav">
-      <a class="d-btn" href={`/admin/walk-in?date=${prevDate}`}>← {tr('前日', 'Prev')}</a>
+      <a class="d-btn" href={`/admin/walk-in?date=${prevDate}${fromReservationId ? `&from_reservation=${fromReservationId}` : ''}`}>← {tr('前日', 'Prev')}</a>
       <div class="d-cur">{dateLabel}</div>
-      <a class="d-btn" href={`/admin/walk-in?date=${nextDate}`}>{tr('翌日', 'Next')} →</a>
+      <a class="d-btn" href={`/admin/walk-in?date=${nextDate}${fromReservationId ? `&from_reservation=${fromReservationId}` : ''}`}>{tr('翌日', 'Next')} →</a>
     </section>
 
     {targetDate !== todayStr && (
@@ -114,7 +161,7 @@ const dateLabel = isEn
           const course = s.courses ?? {};
           return (
             <li>
-              <a class={`slot-btn ${avail === 0 ? 'full' : ''}`} href={`/admin/walk-in/${s.id}`}>
+              <a class={`slot-btn ${avail === 0 ? 'full' : ''}`} href={`/admin/walk-in/${s.id}${slotQuery(s.id)}`}>
                 <div class="s-time">⏰ {s.start_time?.slice(0,5)}{s.end_time ? '〜' + s.end_time.slice(0,5) : ''}</div>
                 <div class="s-course">{course.name ?? '—'}</div>
                 <div class="s-avail">
@@ -190,4 +237,14 @@ const dateLabel = isEn
   .chip.full { background: var(--ink-3); color: #fff; }
 
   .note { margin-top: 1.5rem; font-size: .82rem; color: var(--ink-3); }
+  .from-ref-banner {
+    background: linear-gradient(135deg, rgba(138,99,210,.12), rgba(107,74,176,.08));
+    border: 1px solid rgba(107,74,176,.3);
+    border-radius: 12px; padding: .9rem 1.1rem; margin-bottom: 1rem;
+  }
+  .frb-title { font-size: 1.05rem; font-weight: 800; color: #4b2c7f; margin-bottom: .3rem; }
+  .frb-detail { font-size: .95rem; color: var(--ink); }
+  .frb-detail strong { color: #4b2c7f; }
+  .frb-ref { color: var(--ink-3); font-family: var(--mono); font-size: .82rem; margin-left: .3rem; }
+  .frb-note { margin-top: .4rem; font-size: .78rem; color: var(--ink-3); line-height: 1.6; }
 </style>
