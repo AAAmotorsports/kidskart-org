@@ -40,6 +40,12 @@ if (!slotId) return new Response('missing slotId', { status: 400 });
 // 指定時は保護者氏名・人数・料金区分をプリフィル、送信先を phone-hold-complete に切り替える。
 const fromHoldId = Astro.url.searchParams.get('from_hold')?.trim() || null;
 
+// 「この方で追加予約」からの遷移 (?from_reservation=<reservationId>)。
+// 体験直後に別スロットを追加する運用。保護者 / 参加者 / 緊急連絡先 を自動プリフィル、
+// 署名と安全ルールは「前回同意の追認」扱いで自動チェック (customer 側 ?from=complete
+// と同じ仕様)。送信先は通常の /api/admin/reservations/create (新規予約として作る)。
+const fromReservationId = Astro.url.searchParams.get('from_reservation')?.trim() || null;
+
 const { data: slot, error } = await supabase
   .from('slots')
   .select('id, date, start_time, end_time, capacity, status, courses(id, code, name, price_regular, price_member)')
@@ -108,6 +114,58 @@ if (fromHoldId) {
     participantCount: parts.length || 1,
     priceTier: (holdRes as any).price_tier === 'member' ? 'member' : 'regular',
   };
+}
+
+// --- 「この方で追加予約」フェッチ: 参加者も含めてフォームに流し込む用 ----
+type SourceData = {
+  reservationNumber: string;
+  guardianName: string;
+  guardianKana: string;
+  guardianPhone: string;
+  guardianEmail: string;
+  guardianAddress: string; // 「都道府県市区町村 + 番地」結合済み
+  guardianPostalCode: string;
+  emergencyName: string;
+  emergencyPhone: string;
+  emergencyRelation: string;
+  participants: Array<{ name: string; kana: string; birthDate: string; gender: string; heightCm: number }>;
+};
+let source: SourceData | null = null;
+if (fromReservationId && !fromHoldId) {
+  const { data: srcRes } = await supabase
+    .from('reservations')
+    .select(`
+      id, reservation_number, status,
+      guardians(name, kana, phone, email, address, postal_code,
+                emergency_contact_name, emergency_contact_phone, emergency_contact_relation),
+      reservation_participants(id, name_snapshot, kana_snapshot, birth_date_snapshot, gender_snapshot, height_cm, attendance_status)
+    `)
+    .eq('id', fromReservationId)
+    .maybeSingle();
+  if (srcRes) {
+    const g: any = (srcRes as any).guardians ?? {};
+    const activeParts = ((srcRes as any).reservation_participants ?? [])
+      .filter((p: any) => p.attendance_status !== 'cancelled');
+    source = {
+      reservationNumber: (srcRes as any).reservation_number ?? '',
+      guardianName: g.name ?? '',
+      guardianKana: g.kana ?? '',
+      guardianPhone: g.phone ?? '',
+      guardianEmail: g.email ?? '',
+      guardianAddress: g.address ?? '',
+      guardianPostalCode: g.postal_code ?? '',
+      emergencyName: g.emergency_contact_name ?? '',
+      emergencyPhone: g.emergency_contact_phone ?? '',
+      emergencyRelation: g.emergency_contact_relation ?? '',
+      participants: activeParts.map((p: any) => ({
+        name: p.name_snapshot ?? '',
+        kana: p.kana_snapshot ?? '',
+        birthDate: p.birth_date_snapshot ?? '',
+        gender: p.gender_snapshot ?? 'other',
+        heightCm: Number(p.height_cm ?? 0),
+      })),
+    };
+  }
 }
 
 const course: any = (slot as any).courses ?? {};
@@ -200,7 +258,27 @@ const defaultBirth = (() => {
       )}
     </p>
 
-    <form id="wiForm" novalidate data-from-hold={hold ? '1' : ''} data-hold-id={hold?.reservationId ?? ''}>
+    {source && (
+      <section class="phone-hold-notice from-ref">
+        <div class="ph-title">➕ {tr('この方で追加予約', 'Adding another booking')}</div>
+        <div class="ph-detail">
+          {tr('保護者', 'Guardian')}: <strong>{source.guardianName}</strong>
+          {source.reservationNumber && <span> ({tr('元', 'from')}: {source.reservationNumber})</span>}
+          <br />
+          {tr('参加者', 'Participants')}: {source.participants.map((p) => p.name).join(' / ')}
+        </div>
+        <div class="ph-note">
+          {tr(
+            '保護者・参加者情報は自動で入力済みです。参加人数を変える場合は下のチップで調整してください。署名・安全ルールは前回同意の追認扱いで自動チェック済みです。',
+            'Guardian/participant info is pre-filled. Change participant count via the chips below. Safety/signature are auto-checked (re-confirming prior consent).',
+          )}
+        </div>
+      </section>
+    )}
+
+    <form id="wiForm" novalidate
+          data-from-hold={hold ? '1' : ''} data-hold-id={hold?.reservationId ?? ''}
+          data-from-ref={source ? '1' : ''}>
       <input type="hidden" name="slot_id" value={(slot as any).id} />
 
       <!-- 参加人数 + 料金プレビュー -->
@@ -208,7 +286,9 @@ const defaultBirth = (() => {
         <h2>1. {tr('参加人数', 'Number of participants')}</h2>
         <div class={`pcount-row ${hold ? 'locked' : ''}`}>
           {[1,2,3,4].map((n) => {
-            const preselected = hold ? hold.participantCount === n : n === 1;
+            const preselected = hold
+              ? hold.participantCount === n
+              : (source ? Math.min(Math.max(source.participants.length, 1), 4) === n : n === 1);
             return (
               <label class={`pc-chip ${preselected ? 'checked' : ''} ${hold && !preselected ? 'disabled' : ''}`}>
                 <input type="radio" name="participant_count" value={n} checked={preselected}
@@ -252,27 +332,32 @@ const defaultBirth = (() => {
         <h2>3. {tr('保護者情報', 'Guardian info')}</h2>
         <div class="field">
           <label>{tr('お名前', 'Name')} <span class="req">*</span></label>
-          <input type="text" name="g_name" autocomplete="name" required value={hold?.guardianName ?? ''} />
+          <input type="text" name="g_name" autocomplete="name" required
+                 value={source?.guardianName ?? hold?.guardianName ?? ''} />
         </div>
         <div class="field">
           <label>{tr('フリガナ', 'Kana')} <span class="req">*</span></label>
-          <input type="text" name="g_kana" placeholder={tr('ヤマダタロウ', 'YAMADA TARO')} required />
+          <input type="text" name="g_kana" placeholder={tr('ヤマダタロウ', 'YAMADA TARO')} required
+                 value={source?.guardianKana ?? ''} />
         </div>
         <div class="field">
           <label>{tr('電話番号', 'Phone')} <span class="req">*</span></label>
-          <input type="tel" name="g_phone" autocomplete="tel" placeholder="090..." required value={hold?.guardianPhone ?? ''} />
+          <input type="tel" name="g_phone" autocomplete="tel" placeholder="090..." required
+                 value={source?.guardianPhone ?? hold?.guardianPhone ?? ''} />
         </div>
         <div class="field">
           <label>{tr('メール', 'Email')} <span class="req">*</span></label>
           <input type="email" id="g_email" name="g_email" autocomplete="email" inputmode="email"
             placeholder={tr('サンキューメール・リマインド配信に使います', 'For thank-you / reminder emails')}
-            required />
+            required
+            value={source?.guardianEmail ?? ''} />
           <p class="hint" id="emailHint" hidden></p>
         </div>
         <div class="field">
           <label>{tr('郵便番号', 'Postal code')}</label>
           <input type="text" id="g_postal" name="g_postal" maxlength="10" placeholder="8110011"
-            inputmode="numeric" autocomplete="postal-code" />
+            inputmode="numeric" autocomplete="postal-code"
+            value={source?.guardianPostalCode ?? ''} />
           <p class="hint zip-hint" id="zipHint">
             {tr('7桁入力で住所が自動入力されます', 'Enter 7 digits and address will auto-fill (Japan only)')}
           </p>
@@ -280,7 +365,8 @@ const defaultBirth = (() => {
         <div class="field">
           <label>{tr('住所 (都道府県・市区町村)', 'Address (prefecture / city)')}</label>
           <input type="text" id="g_address" name="g_address" autocomplete="street-address"
-            placeholder={tr('例: 福岡県福岡市中央区天神', 'e.g. Fukuoka, Fukuoka-shi…')} />
+            placeholder={tr('例: 福岡県福岡市中央区天神', 'e.g. Fukuoka, Fukuoka-shi…')}
+            value={source?.guardianAddress ?? ''} />
         </div>
         <div class="field">
           <label>
@@ -439,7 +525,19 @@ const defaultBirth = (() => {
   </main>
 </Base>
 
-<script define:vars={{ priceRegular, priceMember, defaultBirth, slotId, termId, safetyItems, cancelPolicyMd }}>
+<script define:vars={{
+  priceRegular, priceMember, defaultBirth, slotId, termId, safetyItems, cancelPolicyMd,
+  sourceParticipants: source ? source.participants : null,
+  sourceEmergency: source ? {
+    name: source.emergencyName,
+    phone: source.emergencyPhone,
+    relation: source.emergencyRelation,
+    sameAsGuardian: (!source.emergencyName && !source.emergencyPhone) ||
+                    (source.emergencyName === source.guardianName &&
+                     source.emergencyPhone === source.guardianPhone),
+  } : null,
+  sourceGuardianName: source ? source.guardianName : '',
+}}>
   const form = document.getElementById('wiForm');
   const isEn = document.documentElement.lang === 'en';
   const tr = (jp, en) => isEn ? en : jp;
@@ -498,9 +596,22 @@ const defaultBirth = (() => {
       const wrap = frag.querySelector('.participant');
       wrap.dataset.pIndex = String(i);
       wrap.querySelector('.p-num').textContent = String(i + 1);
+      // from_reservation の source があり captured が空なら source から初期値を入れる
+      const src = (sourceParticipants && sourceParticipants[i]) || null;
+      const prefill = (name) => {
+        const f = wrap.querySelector(`[name="${name}"]`);
+        return f;
+      };
+      if (src && !captured[i]?.p_name) {
+        const fn = prefill('p_name'); if (fn) fn.value = src.name || '';
+        const fk = prefill('p_kana'); if (fk) fk.value = src.kana || '';
+        const fb = prefill('p_birth'); if (fb) fb.value = src.birthDate || '';
+        const fg = prefill('p_gender'); if (fg) fg.value = src.gender || 'other';
+        const fh = prefill('p_height'); if (fh && src.heightCm) fh.value = String(src.heightCm);
+      }
       const birth = wrap.querySelector('input[name="p_birth"]');
-      if (birth && !captured[i]?.p_birth) birth.value = defaultBirth;
-      // 復元
+      if (birth && !captured[i]?.p_birth && !birth.value) birth.value = defaultBirth;
+      // 復元 (captured の方が優先)
       wrap.querySelectorAll('input, select').forEach((f) => {
         const v = captured[i]?.[f.name];
         if (v == null) return;
@@ -511,6 +622,31 @@ const defaultBirth = (() => {
     }
   }
   renderParticipants();
+
+  // ---- source (?from_reservation) からの追加予約の自動補完 ------------
+  // 緊急連絡先 / 安全ルール自動チェック / 署名 (typed モード + 保護者名)
+  if (sourceEmergency) {
+    const emgSameEl = form.querySelector('input[name="emg_same"]');
+    if (sourceEmergency.sameAsGuardian) {
+      if (emgSameEl) emgSameEl.checked = true;
+    } else {
+      if (emgSameEl) emgSameEl.checked = false;
+      const en = form.querySelector('input[name="emg_name"]');
+      const ep = form.querySelector('input[name="emg_phone"]');
+      const er = form.querySelector('input[name="emg_relation"]');
+      if (en) en.value = sourceEmergency.name || '';
+      if (ep) ep.value = sourceEmergency.phone || '';
+      if (er) er.value = sourceEmergency.relation || '';
+    }
+    // 表示切替 handler を発火 (updateEmgVisibility が change を listen)
+    if (emgSameEl) emgSameEl.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  if (form.dataset.fromRef === '1') {
+    // 安全ルール: 全項目を自動 check (前回同意の追認。uncheck で解除可)
+    setTimeout(() => {
+      form.querySelectorAll('.safety-chk').forEach((cb) => { cb.checked = true; });
+    }, 0);
+  }
 
   form.querySelectorAll('input[name="participant_count"]').forEach((el) => {
     el.addEventListener('change', () => { renderParticipants(); updateTotal(); });
@@ -739,7 +875,11 @@ const defaultBirth = (() => {
           relation: fd.get('emg_relation')?.toString().trim() || tr('本人', 'self'),
         };
 
-    if (!sigDrawn) {
+    // 「この方で追加予約 (from_reservation)」の場合は前回同意の追認扱いで、
+    // 手書き署名を省略し typed signature で代替する ("[続けて予約] 保護者名")。
+    // 通常の当日受付・ホールド完成は従来通り手書き署名必須。
+    const isFromRef = form.dataset.fromRef === '1';
+    if (!sigDrawn && !isFromRef) {
       showErr(tr('電子署名をお願いします', 'Please provide a signature'));
       return;
     }
@@ -787,8 +927,11 @@ const defaultBirth = (() => {
           },
           emergency,
           participants,
-          signature: { type: 'drawn', image_data: canvas.toDataURL('image/png') },
+          signature: (isFromRef && !sigDrawn)
+            ? { type: 'typed', typed_name: `[続けて予約] ${g_name}` }
+            : { type: 'drawn', image_data: canvas.toDataURL('image/png') },
           checked_safety_items: checkedSafety,
+          ...(isFromRef ? { referral_code: 'PROXY_ADMIN_CONTINUED' } : {}),
         };
 
     const submitBtn = form.querySelector('.btn-submit');
@@ -1070,6 +1213,13 @@ const defaultBirth = (() => {
   .phone-hold-notice .ph-note {
     font-size: .82rem; color: var(--ink-2); margin-top: .5rem;
   }
+  /* 「この方で追加予約」用の色違い (紫系) */
+  .phone-hold-notice.from-ref {
+    background: linear-gradient(135deg, rgba(138,99,210,.14), rgba(107,74,176,.08));
+    border-color: rgba(107,74,176,.4);
+  }
+  .phone-hold-notice.from-ref .ph-title { color: #4b2c7f; }
+  .phone-hold-notice.from-ref .ph-detail strong { color: #4b2c7f; }
 
   .pcount-row.locked { opacity: .9; }
   .pc-chip.disabled { opacity: .35; cursor: not-allowed; pointer-events: none; }
