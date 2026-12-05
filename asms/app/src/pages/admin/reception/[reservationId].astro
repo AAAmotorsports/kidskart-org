@@ -337,8 +337,49 @@ const isPhoneHold = !!(res as any).is_phone_hold;
             </span>
           )}
         </div>
+        {!resCancelled && (
+          <div class="sig-resign">
+            <button type="button" class="btn-resign" data-reservation-id={res.id}>
+              📝 {consent.signature_type === 'drawn'
+                ? tr('iPad で署名を差し替える', 'Replace signature on iPad')
+                : tr('iPad で本人署名を取る', 'Collect customer signature on iPad')}
+            </button>
+            <p class="resign-note">
+              {tr(
+                '代理予約・電話予約で placeholder 署名の場合、お客様来場時にここから本人署名を取れます。既存の記録は監査証跡として保存されます。',
+                'For proxy/phone bookings with placeholder signatures, collect the real signature when the customer arrives. The old record is kept as an audit trail.',
+              )}
+            </p>
+          </div>
+        )}
       </section>
     )}
+
+    {/* iPad 署名モーダル (resign 用) */}
+    <div id="resignModal" class="resign-modal" hidden>
+      <div class="resign-modal-inner">
+        <div class="resign-head">
+          <h3>📝 {tr('電子署名', 'Signature')}</h3>
+          <button type="button" class="btn-x" id="resignClose">×</button>
+        </div>
+        <p class="resign-hint">
+          {tr(
+            '下の枠内に保護者様のお名前を署名してください。',
+            'Please sign the guardian\'s name in the box below.',
+          )}
+        </p>
+        <div class="resign-canvas-wrap">
+          <canvas id="resignCanvas"></canvas>
+        </div>
+        <div class="resign-actions">
+          <button type="button" class="btn-sig-clear" id="resignClear">🗑 {tr('クリア', 'Clear')}</button>
+          <button type="button" class="btn-sig-save" id="resignSave" data-reservation-id={res.id}>
+            💾 {tr('保存', 'Save')}
+          </button>
+        </div>
+        <div id="resignErr" class="resign-err" hidden></div>
+      </div>
+    </div>
 
     <!-- 編集モード中のみ表示される保存/キャンセル -->
     <section class="edit-actions" id="editActions" hidden>
@@ -762,6 +803,129 @@ const isPhoneHold = !!(res as any).is_phone_hold;
       el.closest('.pay-method')?.classList.add('active');
     });
   });
+
+  // ---- 署名取り直し (iPad で本人署名) ----------------------------------
+  // 代理予約 / 電話予約 / 続けて予約 で typed placeholder 署名の場合に、
+  // お客様来場時にその場で本人署名を取るための canvas モーダル。
+  // 保存成功で consents テーブルに新しい行が INSERT され、画面更新で
+  // それが「現在の署名」として表示される (元の記録は監査証跡として保持)。
+  const resignModal = document.getElementById('resignModal') as HTMLElement | null;
+  const resignCanvas = document.getElementById('resignCanvas') as HTMLCanvasElement | null;
+  const resignClose = document.getElementById('resignClose') as HTMLButtonElement | null;
+  const resignClear = document.getElementById('resignClear') as HTMLButtonElement | null;
+  const resignSave = document.getElementById('resignSave') as HTMLButtonElement | null;
+  const resignErr = document.getElementById('resignErr') as HTMLElement | null;
+  const btnResign = document.querySelector<HTMLButtonElement>('.btn-resign');
+
+  if (resignModal && resignCanvas && btnResign) {
+    const ctx = resignCanvas.getContext('2d')!;
+    let sigDrawn = false;
+    let drawing = false;
+    let lastPt: { x: number; y: number } | null = null;
+
+    const sizeCanvas = () => {
+      const ratio = window.devicePixelRatio || 1;
+      const rect = resignCanvas.getBoundingClientRect();
+      resignCanvas.width = Math.round(rect.width * ratio);
+      resignCanvas.height = Math.round(rect.height * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#0e1a26';
+    };
+
+    const openResign = () => {
+      resignModal.hidden = false;
+      document.body.style.overflow = 'hidden';
+      sigDrawn = false;
+      resignErr!.hidden = true;
+      // レイアウトが確定してから canvas サイズ確定
+      requestAnimationFrame(() => {
+        sizeCanvas();
+        ctx.clearRect(0, 0, resignCanvas.width, resignCanvas.height);
+      });
+    };
+    const closeResign = () => {
+      resignModal.hidden = true;
+      document.body.style.overflow = '';
+    };
+    btnResign.addEventListener('click', openResign);
+    resignClose?.addEventListener('click', closeResign);
+    resignModal.addEventListener('click', (e) => { if (e.target === resignModal) closeResign(); });
+
+    resignClear?.addEventListener('click', () => {
+      ctx.clearRect(0, 0, resignCanvas.width, resignCanvas.height);
+      sigDrawn = false;
+    });
+
+    resignCanvas.addEventListener('pointerdown', (e) => {
+      drawing = true;
+      try { resignCanvas.setPointerCapture(e.pointerId); } catch {}
+      const rect = resignCanvas.getBoundingClientRect();
+      lastPt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    });
+    resignCanvas.addEventListener('pointermove', (e) => {
+      if (!drawing || !lastPt) return;
+      const rect = resignCanvas.getBoundingClientRect();
+      const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      ctx.beginPath();
+      ctx.moveTo(lastPt.x, lastPt.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+      lastPt = pt;
+      sigDrawn = true;
+    });
+    const endStroke = () => { drawing = false; lastPt = null; };
+    resignCanvas.addEventListener('pointerup', endStroke);
+    resignCanvas.addEventListener('pointercancel', endStroke);
+    resignCanvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    resignCanvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+    resignSave?.addEventListener('click', async () => {
+      if (!sigDrawn) {
+        if (resignErr) {
+          resignErr.textContent = tr('署名を描いてください', 'Please provide a signature');
+          resignErr.hidden = false;
+        }
+        return;
+      }
+      const reservationId = resignSave.dataset.reservationId!;
+      resignSave.disabled = true;
+      const orig = resignSave.textContent;
+      resignSave.textContent = tr('保存中…', 'Saving...');
+      try {
+        const r = await fetch('/api/admin/consent-resign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reservation_id: reservationId,
+            image_data: resignCanvas.toDataURL('image/png'),
+          }),
+        });
+        const body = await r.json();
+        if (!r.ok) {
+          if (resignErr) {
+            resignErr.textContent = tr('エラー: ', 'Error: ') + (body.error ?? `HTTP ${r.status}`);
+            resignErr.hidden = false;
+          }
+          resignSave.disabled = false;
+          resignSave.textContent = orig;
+          return;
+        }
+        closeResign();
+        showToast(tr('署名を保存しました', 'Signature saved'), true);
+        setTimeout(() => { location.reload(); }, 600);
+      } catch (e: any) {
+        if (resignErr) {
+          resignErr.textContent = tr('通信エラー: ', 'Network error: ') + (e?.message ?? String(e));
+          resignErr.hidden = false;
+        }
+        resignSave.disabled = false;
+        resignSave.textContent = orig;
+      }
+    });
+  }
 </script>
 
 <style>
@@ -958,6 +1122,56 @@ const isPhoneHold = !!(res as any).is_phone_hold;
     margin-top: .6rem; font-size: .82rem; color: var(--ink-3);
   }
   .sig-meta strong { color: var(--ink-2); }
+
+  .sig-resign { margin-top: .9rem; padding-top: .7rem; border-top: 1px dashed var(--line); }
+  .btn-resign {
+    display: inline-block; padding: .65rem 1.1rem;
+    background: linear-gradient(135deg, #8a63d2, #6b4ab0); color: #fff;
+    border: none; border-radius: 10px; font-weight: 700; font-size: .95rem;
+    cursor: pointer;
+  }
+  .btn-resign:hover { filter: brightness(1.05); }
+  .resign-note { margin: .5rem 0 0; font-size: .74rem; color: var(--ink-3); line-height: 1.6; }
+
+  /* 署名モーダル */
+  .resign-modal {
+    position: fixed; inset: 0; background: rgba(14,26,38,.7);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 2000; padding: 1rem;
+  }
+  .resign-modal-inner {
+    background: #fff; border-radius: 16px;
+    max-width: 600px; width: 100%; padding: 1.2rem 1.4rem;
+    box-shadow: 0 12px 40px rgba(14,26,38,.3);
+  }
+  .resign-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; }
+  .resign-head h3 { margin: 0; font-size: 1.1rem; }
+  .btn-x {
+    width: 32px; height: 32px; border: none; background: var(--bg-2);
+    border-radius: 50%; font-size: 1.2rem; cursor: pointer;
+  }
+  .resign-hint { font-size: .85rem; color: var(--ink-2); margin: 0 0 .6rem; }
+  .resign-canvas-wrap {
+    background: #fff; border: 2px dashed var(--line); border-radius: 10px;
+    height: 180px; touch-action: none;
+  }
+  #resignCanvas { display: block; width: 100%; height: 100%; }
+  .resign-actions {
+    display: flex; gap: .6rem; margin-top: .8rem;
+  }
+  .btn-sig-clear, .btn-sig-save {
+    flex: 1; padding: .7rem 1rem; border: none; border-radius: 10px;
+    font-weight: 700; font-size: 1rem; cursor: pointer;
+  }
+  .btn-sig-clear { background: var(--bg-2); color: var(--ink); }
+  .btn-sig-save {
+    background: linear-gradient(135deg, #42ab49, #318436); color: #fff;
+  }
+  .btn-sig-save:disabled { opacity: .5; cursor: wait; }
+  .resign-err {
+    margin-top: .6rem; padding: .5rem .8rem; background: #fff0f0;
+    color: var(--rose-deep); border-radius: 8px; font-size: .85rem;
+  }
 
   /* ---- セクションヘッダ (タイトル + 編集ボタン) ---- */
   .sect-head {
