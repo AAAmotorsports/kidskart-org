@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { envFrom, json } from '@lib/supabase';
 import { monthState, rentalBookings, openEvents } from '@lib/queries';
 import {
-  todayJst, BUSINESS_LABELS, SURFACE_LABELS, BLOCK_KIND_LABELS, blockLabel, foldCategories,
+  todayJst, BUSINESS_LABELS, SURFACE_LABELS, BLOCK_KIND_LABELS, blockLabel,
 } from '@lib/domain';
 
 export const prerender = false;
@@ -79,9 +79,11 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
       // ★ カテゴリーを渡さないと、ウィジェットは「予約が入っているクラス」
       //   (ミニバイク等) を出せず ○ のままになる。/schedule と食い違う
       //   (2026-09 オーナー指摘)。公開スケジュールに出しているものと同じ内容
-      // ★ 同じ枠のもの (GR カート) は代表 (カート) に畳んでから出す (2026-11)
-      am_categories: slimCats(foldCategories(d.am_categories as any)),
-      pm_categories: slimCats(foldCategories(d.pm_categories as any)),
+      // ★ ここは畳まない。スケジュール (と貼り付けウィジェット) は
+      //   「その日に走る種類」を出す面なので、GR カートはそのまま出す
+      //   (2026-12)。空き状況の ○ 一覧 (/api/public/today) は今までどおり畳む
+      am_categories: slimCats(d.am_categories),
+      pm_categories: slimCats(d.pm_categories),
       rp_free: d.rp_free,
       // ご予約不要のレンタルカート走行ができるか。
       // 営業していて、その時間帯の RP 枠が生きていれば走れる

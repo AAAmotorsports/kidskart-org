@@ -4,7 +4,7 @@ import { envFrom } from '@lib/supabase';
 import { monthState, rentalBookings, openEvents, categories, type MonthDay } from '@lib/queries';
 import {
   todayJst, BUSINESS_LABELS, SURFACE_LABELS, blockLabel, BLOCK_KIND_LABELS, monthOptions,
-  rentalMark, sessionTag, blockSessionTag, foldCategories,
+  rentalMark, sessionTag, blockSessionTag,
 } from '@lib/domain';
 
 export const prerender = false;
@@ -97,12 +97,15 @@ const isOpen = (v: string) => v === 'true';
 // その時間帯に **予約が入っている** クラス。
 // 旧スケジュール表と同じ考え方: 毎日「カート・ミニバイク」と並べても情報量が無い。
 // 実際に走るクラスが入っている日だけそれを出し、空いている日は予約を促す。
-// ★ 同じ枠のもの (GR カート) は代表 (カート) に畳む。GR カートだけ予約が
-//   入っている日も「カート」と出す (2026-11 オーナー指示)
+// その日に実際に走る種類。**ここは畳まない** — GR カートで予約が入ったら
+// 「GR カート」と出す (2026-12 現場からの依頼 / オーナー判断)。
+// ★ 畳むのは「今日走れる？」の空き状況 ○ 一覧のほう。あちらは
+//   「どれが予約できるか」で、GR カートはカートと同じ枠なので ○ を
+//   2 つ並べても意味がない。この 2 つを混ぜないこと
 function bookedClasses(
-  cats: { code: string; class_group?: string | null; short_name: string; running: boolean }[],
+  cats: { code: string; short_name: string; running: boolean }[],
 ): string[] {
-  return foldCategories(cats ?? []).filter((c) => c.running).map((c) => c.short_name);
+  return (cats ?? []).filter((c) => c.running).map((c) => c.short_name);
 }
 
 /**
