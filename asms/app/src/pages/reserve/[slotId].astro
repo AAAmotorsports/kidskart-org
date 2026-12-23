@@ -2,6 +2,7 @@
 import Base from '@layouts/Base.astro';
 import { envFrom, getSupabase, getSupabaseAdmin } from '@lib/supabase';
 import { getLocaleFromRequest, type Locale } from '@lib/i18n';
+import { pairedRemaining, REPEAT_30_CODE, REPEAT_60_CODE } from '@lib/pairedCapacity';
 
 const env = envFrom(Astro.locals);
 const supabase = getSupabase(env);
@@ -47,7 +48,55 @@ if (resIds.length > 0) {
     .neq('attendance_status', 'cancelled');
   reservedCount = count ?? 0;
 }
-const remaining = Math.max(0, slot.capacity - reservedCount);
+// 単純な残席 (自分の slot だけ見た数)
+let remaining = Math.max(0, slot.capacity - reservedCount);
+
+// paired capacity (リピート 50分/25分 連動): このスロットが repeat_60 or
+// repeat_30 の場合、同日同時刻のペア slot を取得して remaining を再計算。
+const myCode = (slot.courses as any)?.code ?? '';
+if (myCode === REPEAT_30_CODE || myCode === REPEAT_60_CODE) {
+  const pairCode = myCode === REPEAT_60_CODE ? REPEAT_30_CODE : REPEAT_60_CODE;
+  const { data: pairSlots } = await supabase
+    .from('slots')
+    .select('id, date, start_time, capacity, courses(code)')
+    .eq('date', slot.date)
+    .eq('start_time', slot.start_time)
+    .neq('status', 'cancelled');
+  const same = (pairSlots ?? []).filter((s: any) => (s.courses?.code ?? '') === pairCode);
+  if (same.length > 0) {
+    // ペア slot の予約人数も取る
+    const pairIds = same.map((s: any) => s.id);
+    const { data: pairRes } = await admin
+      .from('reservations')
+      .select('id, slot_id')
+      .in('slot_id', pairIds)
+      .neq('status', 'cancelled');
+    const pairResIds = (pairRes ?? []).map((r: any) => r.id);
+    let pairReservedBySlot = new Map<string, number>();
+    if (pairResIds.length > 0) {
+      const { data: parts } = await admin
+        .from('reservation_participants')
+        .select('reservation_id, attendance_status')
+        .in('reservation_id', pairResIds)
+        .neq('attendance_status', 'cancelled');
+      const resToSlot = new Map<string, string>();
+      for (const r of (pairRes ?? []) as any[]) resToSlot.set(r.id, r.slot_id);
+      for (const p of (parts ?? []) as any[]) {
+        const sid = resToSlot.get(p.reservation_id);
+        if (sid) pairReservedBySlot.set(sid, (pairReservedBySlot.get(sid) ?? 0) + 1);
+      }
+    }
+    // 自分と全ペアをまとめて pairedRemaining に渡す
+    const allSlots: any[] = [
+      { id: slot.id, date: slot.date, start_time: slot.start_time, capacity: slot.capacity, courses: { code: myCode } },
+      ...same.map((s: any) => ({ id: s.id, date: s.date, start_time: s.start_time, capacity: s.capacity, courses: { code: s.courses?.code } })),
+    ];
+    const combined = new Map<string, number>();
+    combined.set(slot.id, reservedCount);
+    for (const [k, v] of pairReservedBySlot.entries()) combined.set(k, v);
+    remaining = pairedRemaining(allSlots[0], allSlots, combined);
+  }
+}
 
 const { data: terms } = await supabase
   .from('terms')

@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { envFrom, getSupabaseAdmin } from '@lib/supabase';
 import { verifySameOrigin } from '@lib/adminAuth';
+import { checkPairedCapacity } from '@lib/pairedCapacityCheck';
 
 export const prerender = false;
 
@@ -52,6 +53,12 @@ export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
   if (!Number.isFinite(participantCount) || participantCount < 1 || participantCount > 10) {
     return json({ error: '参加人数は 1 以上 10 以下で指定してください' }, 400);
   }
+
+  // Paired capacity (リピート 50分/25分 連動) 事前チェック
+  const pairErr = await checkPairedCapacity(supabase, {
+    slotId, requestedCount: participantCount,
+  });
+  if (pairErr) return json({ error: pairErr.error, hint: pairErr.hint }, 409);
 
   // 現行の terms (利用規約) を取得 (create_reservation_atomic が term_id 必須)
   // カラムは `is_current` (他の endpoint と揃える。`is_active` ではない)

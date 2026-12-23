@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { envFrom, getSupabaseAdmin } from '@lib/supabase';
 import { verifySameOrigin } from '@lib/adminAuth';
 import { normalizeAndValidateEmail } from '@lib/emailNormalize';
+import { checkPairedCapacity } from '@lib/pairedCapacityCheck';
 
 export const prerender = false;
 
@@ -116,6 +117,12 @@ export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
     return json({ error: emailCheck.message, field: 'guardian.email' }, 400);
   }
   const guardianEmail = emailCheck.email;
+
+  // --- Paired capacity pre-check (リピート 50分/25分 連動) -----------------
+  const pairErr = await checkPairedCapacity(supabase, {
+    slotId: slot_id, requestedCount: Array.isArray(participants) ? participants.length : 1,
+  });
+  if (pairErr) return json({ error: pairErr.error, hint: pairErr.hint }, 409);
 
   // --- Single atomic RPC call --------------------------------------------
   // 管理者代理予約は WEB 予約締切 (開始 3 時間前) を bypass する。

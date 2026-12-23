@@ -2,6 +2,7 @@
 import Base from '@layouts/Base.astro';
 import { envFrom, getSupabase, getSupabaseAdmin } from '@lib/supabase';
 import { getLocaleFromRequest, t, type Locale } from '@lib/i18n';
+import { pairedRemaining } from '@lib/pairedCapacity';
 
 const env = envFrom(Astro.locals);
 const supabase = getSupabase(env);
@@ -55,8 +56,10 @@ if (slotIds.length > 0) {
     reservedBySlot.set(r.slot_id, (reservedBySlot.get(r.slot_id) ?? 0) + cnt);
   }
 }
+// paired capacity: リピート練習 50分 (repeat_60) と 25分 (repeat_30) の
+// 残席を連動させる。詳細 src/lib/pairedCapacity.ts
 const remainingFor = (s: Slot): number =>
-  Math.max(0, s.capacity - (reservedBySlot.get(s.id) ?? 0));
+  pairedRemaining(s as any, (slots ?? []) as any, reservedBySlot);
 
 // WEB 予約締切: 開始 3 時間前まで。ちょうど 3 時間前 (= now) は受付終了扱い。
 // 判定基準は JST (slot.date + slot.start_time)。UI 側の表示制御用で、

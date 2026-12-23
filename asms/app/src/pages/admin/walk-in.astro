@@ -2,6 +2,7 @@
 import Base from '@layouts/Base.astro';
 import { envFrom, getSupabaseAdmin } from '@lib/supabase';
 import { getLocaleFromRequest, type Locale } from '@lib/i18n';
+import { pairedRemaining } from '@lib/pairedCapacity';
 
 export const prerender = false;
 
@@ -87,6 +88,15 @@ function countActive(slot: any): number {
   return n;
 }
 
+// 全 slot の予約数 map を先に作っておき、paired 計算で使う
+const reservedBySlotMap = new Map<string, number>();
+for (const s of (slots ?? []) as any[]) {
+  reservedBySlotMap.set(s.id, countActive(s));
+}
+function remainingForWithPair(slot: any): number {
+  return pairedRemaining(slot, (slots ?? []) as any, reservedBySlotMap);
+}
+
 // 日付ナビ
 function shiftDate(iso: string, days: number): string {
   const d = new Date(iso + 'T00:00:00');
@@ -157,7 +167,8 @@ const dateLabel = isEn
         {slots.map((s: any) => {
           const count = countActive(s);
           const cap = s.capacity ?? 0;
-          const avail = Math.max(0, cap - count);
+          // paired capacity: リピート 50分/25分 の連動を考慮した残席
+          const avail = remainingForWithPair(s);
           const course = s.courses ?? {};
           return (
             <li>
