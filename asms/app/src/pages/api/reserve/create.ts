@@ -4,6 +4,7 @@ import { getLocaleFromRequest, type Locale } from '@lib/i18n';
 import { maskEmailForLog } from '@lib/piiMask';
 import { canonicalOrigin } from '@lib/appOrigin';
 import { normalizeAndValidateEmail } from '@lib/emailNormalize';
+import { checkPairedCapacity } from '@lib/pairedCapacityCheck';
 
 export const prerender = false;
 
@@ -146,6 +147,14 @@ export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
       return json({ error: 'CAPTCHA 検証中にエラーが発生しました', hint: 'turnstile_error' }, 502);
     }
   }
+
+  // --- Paired capacity pre-check (リピート 50分/25分 連動) -----------------
+  // create_reservation_atomic RPC は単体 slot の capacity しか見ないので、
+  // 25分 の予約時に 50分 側の予約状況を考慮した残席を手前でチェックする。
+  const pairErr = await checkPairedCapacity(supabase, {
+    slotId: slot_id, requestedCount: Array.isArray(participants) ? participants.length : 1,
+  });
+  if (pairErr) return json({ error: pairErr.error, hint: pairErr.hint }, 409);
 
   // --- Single atomic RPC call --------------------------------------------
   // NOTE: 一般 WEB 予約は締切 (開始 3 時間前) チェックを DB 側で必ず通す。

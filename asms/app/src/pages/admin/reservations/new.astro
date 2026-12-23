@@ -1,6 +1,7 @@
 ---
 import Base from '@layouts/Base.astro';
 import { envFrom, getSupabaseAdmin } from '@lib/supabase';
+import { pairedRemaining } from '@lib/pairedCapacity';
 
 const env = envFrom(Astro.locals);
 const supabase = getSupabaseAdmin(env);
@@ -34,9 +35,9 @@ if (slotIds.length > 0) {
   }
 }
 
+// paired capacity: リピート 50分/25分 の連動を考慮した残席を使う
 const slots = (slotsRaw ?? []).map((s: any) => {
-  const reserved = reservedBySlot.get(s.id) ?? 0;
-  const remaining = Math.max(0, s.capacity - reserved);
+  const remaining = pairedRemaining(s, (slotsRaw ?? []) as any, reservedBySlot);
   const weekday = ['日','月','火','水','木','金','土'][new Date(s.date + 'T00:00:00').getDay()];
   return {
     id: s.id,
